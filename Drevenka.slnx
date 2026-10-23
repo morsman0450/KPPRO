@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Drevenka.Api/Drevenka.Api.csproj" />
+    <Project Path="src/Drevenka.Core/Drevenka.Core.csproj" />
+    <Project Path="src/Drevenka.Infrastructure/Drevenka.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Drevenka.Tests/Drevenka.Tests.csproj" />
+  </Folder>
+</Solution>
