@@ -381,16 +381,31 @@ async function movementForm(type) {
   }, inventory ? 'Inventura byla uložena.' : 'Příjem byl zaevidován.');
 }
 
-function enableProductSearch(row, products, selectedId) {
-  const search = row.querySelector('[name="productSearch"]');
+function orderSearchField(label, name, placeholder) {
+  const attributes = `type="search" role="combobox" aria-autocomplete="list" aria-expanded="false"
+    autocomplete="off" placeholder="${escapeHtml(placeholder)}" required`;
+  return field(label, input(`${name}Search`, '', attributes) + input(name, '', 'type="hidden"'));
+}
+
+function orderSearchOptions(items, getDetails) {
+  return items.map(item => {
+    const { id, name } = item;
+    const details = getDetails(item);
+    const label = `${name} · ${details}`;
+    return { id, name, details, label, searchText: normalize(label) };
+  });
+}
+
+function enableOrderSearch(search, options, selectedId, noResultsMessage) {
   const field = search.parentElement;
-  const selectedProduct = row.querySelector('[name="productId"]');
+  const selection = field.querySelector('[type="hidden"]');
   const popup = document.createElement('div');
-  popup.className = 'product-search-popup';
+  popup.className = 'order-search-popup';
   popup.hidden = true;
-  popup.innerHTML = `<div id="${search.id}-results" role="listbox" aria-label="Nabídka produktů"></div>
-    <p class="product-search-empty" role="status" hidden>Žádný produkt neodpovídá hledání.</p>`;
-  field.classList.add('product-search');
+  popup.innerHTML = `<div id="${search.id}-results" role="listbox" aria-labelledby="${search.id}-label"></div>
+    <p class="order-search-empty" role="status" hidden>${escapeHtml(noResultsMessage)}</p>`;
+  field.querySelector('label').id = `${search.id}-label`;
+  field.classList.add('order-search');
   field.append(popup);
 
   const list = popup.querySelector('[role="listbox"]');
@@ -405,35 +420,35 @@ function enableProductSearch(row, products, selectedId) {
     search.removeAttribute('aria-activedescendant');
   }
 
-  function choose(product) {
-    search.value = productLabel(product);
-    selectedProduct.value = product.id;
+  function choose(option) {
+    search.value = option.label;
+    selection.value = option.id;
     search.setCustomValidity('');
     close();
   }
 
   function showMatches() {
-    const terms = selectedProduct.value ? [] : normalize(search.value).trim().split(/\s+/).filter(Boolean);
-    matches = products.filter(product => terms.every(term => product.searchText.includes(term)));
+    const terms = selection.value ? [] : normalize(search.value).trim().split(/\s+/).filter(Boolean);
+    matches = options.filter(option => terms.every(term => option.searchText.includes(term)));
     activeIndex = -1;
     search.removeAttribute('aria-activedescendant');
-    list.innerHTML = matches.map((product, index) => `<div id="${list.id}-${index}" role="option"
-      aria-selected="false" data-option-index="${index}">${titleCell(product.name, product.sku)}</div>`).join('');
+    list.innerHTML = matches.map((option, index) => `<div id="${list.id}-${index}" role="option"
+      aria-selected="false" data-option-index="${index}">${titleCell(option.name, option.details)}</div>`).join('');
     empty.hidden = matches.length > 0;
     popup.scrollTop = 0;
     popup.hidden = false;
     search.setAttribute('aria-expanded', 'true');
   }
 
-  const initialProduct = products.find(product => product.id === selectedId);
-  if (initialProduct) choose(initialProduct);
+  const initialOption = options.find(option => option.id === selectedId);
+  if (initialOption) choose(initialOption);
 
   search.addEventListener('focus', showMatches);
   search.addEventListener('click', () => { if (popup.hidden) showMatches(); });
   search.addEventListener('blur', close);
   search.addEventListener('input', () => {
-    selectedProduct.value = '';
-    search.setCustomValidity(search.value.trim() ? 'Vyberte produkt ze seznamu.' : '');
+    selection.value = '';
+    search.setCustomValidity(search.value.trim() ? 'Vyberte položku z nabídky.' : '');
     showMatches();
   });
   search.addEventListener('keydown', event => {
@@ -471,9 +486,10 @@ async function orderForm(id) {
     api('customers'), api('products'), api('stock/warehouses'), id ? api(`orders/${id}`) : null
   ]);
   const activeLocations = locations.filter(location => location.isActive);
-  const searchableProducts = products.map(product => ({ ...product, searchText: normalize(productLabel(product)) }));
+  const customerOptions = orderSearchOptions(customers, customer => customer.email || `#${customer.id}`);
+  const productChoices = orderSearchOptions(products, product => product.sku);
   const form = showForm(order ? `Upravit objednávku #${id}` : 'Nová objednávka', `
-    ${field('Zákazník', select('customerId', '<option value="">Vyberte zákazníka</option>' + options(customers, order?.customerId, customer => customer.name), 'required'))}
+    ${orderSearchField('Zákazník', 'customerId', 'Jméno nebo e-mail')}
     <div class="order-lines"></div><button type="button" class="button" id="add-order-line">${icon('plus')} Přidat položku</button>
     <p class="subtle">Přednost má Hradec, případný zbytek se rezervuje v druhém skladu. U položky lze zvolit jinou přednost.</p>`,
   order ? 'Uložit změny' : 'Vytvořit objednávku', (data, currentForm) => {
@@ -484,18 +500,19 @@ async function orderForm(id) {
     }));
     return api(order ? `orders/${id}` : 'orders', order ? 'PUT' : 'POST', { customerId: Number(data.get('customerId')), items });
   }, order ? 'Objednávka byla upravena.' : 'Objednávka byla vytvořena a zboží rezervováno.');
+  enableOrderSearch(form.querySelector('[name="customerIdSearch"]'), customerOptions, order?.customerId,
+    'Žádný zákazník neodpovídá hledání.');
   const container = form.querySelector('.order-lines');
   const addLine = (item = {}, focus = false) => {
     const row = document.createElement('div');
     row.className = 'order-line';
-    row.innerHTML = `${field('Produkt', input('productSearch', '',
-      'type="search" role="combobox" aria-autocomplete="list" aria-expanded="false" autocomplete="off" placeholder="Název nebo SKU" required'))}
-      <input type="hidden" name="productId">
+    row.innerHTML = `${orderSearchField('Produkt', 'productId', 'Název nebo SKU')}
       ${field('Kusů', input('quantity', item.quantity ?? 1, 'type="number" min="1" max="2147483647" required'))}
       ${field('Přednost skladu', select('warehouseId', '<option value="">Automaticky</option>' + locationOptions(activeLocations, item.warehouseId)))}
       <button type="button" class="icon-button" aria-label="Odebrat položku">${icon('x')}</button>`;
     container.append(row);
-    enableProductSearch(row, searchableProducts, item.productId);
+    const productSearch = row.querySelector('[name="productIdSearch"]');
+    enableOrderSearch(productSearch, productChoices, item.productId, 'Žádný produkt neodpovídá hledání.');
     row.querySelector('button').addEventListener('click', () => {
       if (container.children.length === 1) return;
       row.remove();
@@ -503,7 +520,7 @@ async function orderForm(id) {
       container.querySelectorAll('button').forEach(button => { button.disabled = container.children.length === 1; });
     });
     container.querySelectorAll('button').forEach(button => { button.disabled = container.children.length === 1; });
-    if (focus) row.querySelector('[name="productSearch"]').focus();
+    if (focus) productSearch.focus();
   };
   if (order) order.items.forEach(item => addLine(item));
   else addLine();
