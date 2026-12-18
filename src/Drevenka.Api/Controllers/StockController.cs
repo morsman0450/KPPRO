@@ -1,5 +1,6 @@
 using Drevenka.Core.DTOs;
 using Drevenka.Core.Exceptions;
+using Drevenka.Core.Entities;
 using Drevenka.Core.Interfaces;
 using Microsoft.AspNetCore.Mvc;
 
@@ -11,9 +12,12 @@ public class StockController : ControllerBase
 {
     private readonly IStockService _stockService;
 
-    public StockController(IStockService stockService)
+    private readonly IRepository<Warehouse> _warehouses;
+
+    public StockController(IStockService stockService, IRepository<Warehouse> warehouses)
     {
         _stockService = stockService;
+        _warehouses = warehouses;
     }
 
     /// <summary>
@@ -53,6 +57,18 @@ public class StockController : ControllerBase
     {
         var alerts = await _stockService.GetLowStockAlertsAsync(cancellationToken);
         return Ok(alerts);
+    }
+
+    [HttpGet("warehouses")]
+    public async Task<IActionResult> GetWarehouses(CancellationToken cancellationToken) =>
+        Ok((await _warehouses.GetAllAsync(cancellationToken)).OrderBy(warehouse => warehouse.Id)
+            .Select(warehouse => new { warehouse.Id, warehouse.Name, warehouse.Address, warehouse.IsActive }));
+
+    [HttpPost("receipt")]
+    public async Task<IActionResult> ReceiveStock([FromBody] ReceiveStockDto dto, CancellationToken cancellationToken)
+    {
+        await _stockService.ReceiveStockAsync(dto, cancellationToken);
+        return Ok(new { message = "Příjem byl zaevidován a zásoba navýšena." });
     }
 
     /// <summary>

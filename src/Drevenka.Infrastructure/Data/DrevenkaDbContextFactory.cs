@@ -13,7 +13,8 @@ public class DrevenkaDbContextFactory : IDesignTimeDbContextFactory<DrevenkaDbCo
         var optionsBuilder = new DbContextOptionsBuilder<DrevenkaDbContext>();
         
         // Výchozí spojovací řetězec pro generování migrací
-        var connectionString = "Host=localhost;Port=5432;Database=drevenka_db;Username=postgres;Password=postgres";
+        var connectionString = Environment.GetEnvironmentVariable("ConnectionStrings__DefaultConnection")
+            ?? "Host=localhost;Database=drevenka_db;Username=postgres";
         
         optionsBuilder.UseNpgsql(connectionString, b => b.MigrationsAssembly("Drevenka.Infrastructure"));
 

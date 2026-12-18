@@ -6,248 +6,154 @@ using Drevenka.Core.Interfaces;
 
 namespace Drevenka.Core.Services;
 
-/// <summary>
-/// Aplikační služba pro správu zásob, převodů a inventurních vyrovnání.
-/// </summary>
-public class StockService : IStockService
+public class StockService(IRepository<Product> products, IRepository<Warehouse> warehouses, IRepository<StockItem> stock,
+    IRepository<StockMovement> movements, IUnitOfWork unitOfWork) : IStockService
 {
-    private readonly IRepository<Product> _productRepo;
-    private readonly IRepository<Warehouse> _warehouseRepo;
-    private readonly IRepository<StockItem> _stockRepo;
-    private readonly IRepository<StockMovement> _movementRepo;
-    private readonly IUnitOfWork _unitOfWork;
-
-    public StockService(
-        IRepository<Product> productRepo,
-        IRepository<Warehouse> warehouseRepo,
-        IRepository<StockItem> stockRepo,
-        IRepository<StockMovement> movementRepo,
-        IUnitOfWork unitOfWork)
-    {
-        _productRepo = productRepo;
-        _warehouseRepo = warehouseRepo;
-        _stockRepo = stockRepo;
-        _movementRepo = movementRepo;
-        _unitOfWork = unitOfWork;
-    }
-
     public async Task<ProductStockOverviewDto> GetStockOverviewForProductAsync(int productId, CancellationToken cancellationToken = default)
     {
-        var product = await _productRepo.GetByIdAsync(productId, cancellationToken)
+        var product = await products.GetByIdAsync(productId, cancellationToken)
             ?? throw new EntityNotFoundException(nameof(Product), productId);
-
-        var stockItems = await _stockRepo.FindAsync(s => s.ProductId == productId, cancellationToken);
-        var warehouses = await _warehouseRepo.GetAllAsync(cancellationToken);
-        var warehouseMap = warehouses.ToDictionary(w => w.Id, w => w.Name);
-
-        var warehouseDtos = stockItems.Select(s => new WarehouseStockDto(
-            s.WarehouseId,
-            warehouseMap.TryGetValue(s.WarehouseId, out var name) ? name : $"Sklad #{s.WarehouseId}",
-            s.PhysicalQuantity,
-            s.ReservedQuantity,
-            s.AvailableQuantity
-        )).ToList();
-
-        var totalPhysical = stockItems.Sum(s => s.PhysicalQuantity);
-        var totalReserved = stockItems.Sum(s => s.ReservedQuantity);
-        var totalAvailable = totalPhysical - totalReserved;
-
-        return new ProductStockOverviewDto(
-            product.Id,
-            product.Sku,
-            product.Name,
-            totalPhysical,
-            totalReserved,
-            totalAvailable,
-            product.MinStockLevel,
-            totalPhysical < product.MinStockLevel,
-            warehouseDtos
-        );
+        var balances = await stock.FindAsync(item => item.ProductId == productId, cancellationToken);
+        var locations = await warehouses.GetAllAsync(cancellationToken);
+        return MapOverview(product, balances, locations);
     }
 
     public async Task<IReadOnlyList<ProductStockOverviewDto>> GetAllStockOverviewsAsync(CancellationToken cancellationToken = default)
     {
-        var products = await _productRepo.GetAllAsync(cancellationToken);
-        var stockItems = await _stockRepo.GetAllAsync(cancellationToken);
-        var warehouses = await _warehouseRepo.GetAllAsync(cancellationToken);
-        var warehouseMap = warehouses.ToDictionary(w => w.Id, w => w.Name);
-
-        var stockByProduct = stockItems.GroupBy(s => s.ProductId).ToDictionary(g => g.Key, g => g.ToList());
-
-        var result = new List<ProductStockOverviewDto>();
-        foreach (var product in products)
-        {
-            var items = stockByProduct.TryGetValue(product.Id, out var list) ? list : new List<StockItem>();
-            var warehouseDtos = items.Select(s => new WarehouseStockDto(
-                s.WarehouseId,
-                warehouseMap.TryGetValue(s.WarehouseId, out var name) ? name : $"Sklad #{s.WarehouseId}",
-                s.PhysicalQuantity,
-                s.ReservedQuantity,
-                s.AvailableQuantity
-            )).ToList();
-
-            var totalPhysical = items.Sum(s => s.PhysicalQuantity);
-            var totalReserved = items.Sum(s => s.ReservedQuantity);
-
-            result.Add(new ProductStockOverviewDto(
-                product.Id,
-                product.Sku,
-                product.Name,
-                totalPhysical,
-                totalReserved,
-                totalPhysical - totalReserved,
-                product.MinStockLevel,
-                totalPhysical < product.MinStockLevel,
-                warehouseDtos
-            ));
-        }
-
-        return result;
+        var catalog = await products.GetAllAsync(cancellationToken);
+        var balances = (await stock.GetAllAsync(cancellationToken)).ToLookup(item => item.ProductId);
+        var locations = await warehouses.GetAllAsync(cancellationToken);
+        return catalog.OrderBy(product => product.Name)
+            .Select(product => MapOverview(product, balances[product.Id], locations)).ToList();
     }
 
     public async Task<IReadOnlyList<LowStockProductDto>> GetLowStockAlertsAsync(CancellationToken cancellationToken = default)
     {
-        var products = await _productRepo.GetAllAsync(cancellationToken);
-        var stockItems = await _stockRepo.GetAllAsync(cancellationToken);
+        var overviews = await GetAllStockOverviewsAsync(cancellationToken);
+        return overviews.Where(item => item.IsBelowMinStock)
+            .Select(item => new LowStockProductDto(item.ProductId, item.Sku, item.ProductName, item.TotalPhysicalQuantity,
+                item.MinStockLevel, item.MinStockLevel - item.TotalPhysicalQuantity))
+            .OrderByDescending(item => item.RecommendedReorderQuantity).ToList();
+    }
 
-        var physicalByProduct = stockItems
-            .GroupBy(s => s.ProductId)
-            .ToDictionary(g => g.Key, g => g.Sum(s => s.PhysicalQuantity));
-
-        var alerts = new List<LowStockProductDto>();
-        foreach (var product in products)
-        {
-            var physical = physicalByProduct.TryGetValue(product.Id, out var qty) ? qty : 0;
-            if (physical < product.MinStockLevel)
-            {
-                var recommendedReorder = (product.MinStockLevel * 2) - physical;
-                alerts.Add(new LowStockProductDto(
-                    product.Id,
-                    product.Sku,
-                    product.Name,
-                    physical,
-                    product.MinStockLevel,
-                    recommendedReorder > 0 ? recommendedReorder : 10
-                ));
-            }
-        }
-
-        return alerts;
+    public async Task ReceiveStockAsync(ReceiveStockDto dto, CancellationToken cancellationToken = default)
+    {
+        RequirePositiveQuantity(dto.Quantity);
+        var note = ReadNote(dto.Note, "");
+        if (note.Length == 0) throw new DrevenkaException("Zadejte důvod příjmu.");
+        await RequireLocationAsync(dto.ProductId, dto.WarehouseId, cancellationToken);
+        var balance = await FindBalanceAsync(dto.ProductId, dto.WarehouseId, cancellationToken);
+        await SetPhysicalAsync(balance, dto.ProductId, dto.WarehouseId, AddToBalance(balance, dto.Quantity), cancellationToken);
+        await RecordMovementAsync(dto.ProductId, null, dto.WarehouseId, MovementType.Receipt, dto.Quantity, note, cancellationToken);
     }
 
     public async Task TransferStockAsync(TransferStockDto dto, CancellationToken cancellationToken = default)
     {
-        if (dto.Quantity <= 0)
-        {
-            throw new DrevenkaException("Převáděné množství musí být větší než 0.");
-        }
-
+        RequirePositiveQuantity(dto.Quantity);
         if (dto.SourceWarehouseId == dto.TargetWarehouseId)
-        {
             throw new DrevenkaException("Zdrojový a cílový sklad musí být různé.");
-        }
+        var note = ReadNote(dto.Note, "Meziskladový převod");
+        await RequireLocationAsync(dto.ProductId, dto.SourceWarehouseId, cancellationToken);
+        await RequireLocationAsync(dto.ProductId, dto.TargetWarehouseId, cancellationToken);
+        var source = await FindBalanceAsync(dto.ProductId, dto.SourceWarehouseId, cancellationToken);
+        var available = source?.AvailableQuantity ?? 0;
+        if (source == null || available < dto.Quantity)
+            throw new InsufficientStockException(dto.ProductId, dto.Quantity, available);
 
-        var sourceStock = (await _stockRepo.FindAsync(
-            s => s.ProductId == dto.ProductId && s.WarehouseId == dto.SourceWarehouseId, cancellationToken))
-            .FirstOrDefault() ?? throw new EntityNotFoundException(nameof(StockItem), $"{dto.ProductId} na skladu {dto.SourceWarehouseId}");
-
-        if (sourceStock.AvailableQuantity < dto.Quantity)
-        {
-            throw new InsufficientStockException(dto.ProductId, dto.Quantity, sourceStock.AvailableQuantity);
-        }
-
-        var targetStock = (await _stockRepo.FindAsync(
-            s => s.ProductId == dto.ProductId && s.WarehouseId == dto.TargetWarehouseId, cancellationToken))
-            .FirstOrDefault();
-
-        if (targetStock == null)
-        {
-            targetStock = new StockItem
-            {
-                ProductId = dto.ProductId,
-                WarehouseId = dto.TargetWarehouseId,
-                PhysicalQuantity = 0,
-                ReservedQuantity = 0
-            };
-            await _stockRepo.AddAsync(targetStock, cancellationToken);
-        }
-
-        // Provedení převodu
-        sourceStock.PhysicalQuantity -= dto.Quantity;
-        targetStock.PhysicalQuantity += dto.Quantity;
-
-        _stockRepo.Update(sourceStock);
-        _stockRepo.Update(targetStock);
-
-        // Zápis do auditního deníku
-        var movement = new StockMovement
-        {
-            ProductId = dto.ProductId,
-            SourceWarehouseId = dto.SourceWarehouseId,
-            TargetWarehouseId = dto.TargetWarehouseId,
-            MovementType = MovementType.Transfer,
-            Quantity = dto.Quantity,
-            Timestamp = DateTime.UtcNow,
-            Note = string.IsNullOrWhiteSpace(dto.Note) ? "Meziskladový převod" : dto.Note
-        };
-        await _movementRepo.AddAsync(movement, cancellationToken);
-
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
+        var target = await FindBalanceAsync(dto.ProductId, dto.TargetWarehouseId, cancellationToken);
+        var targetQuantity = AddToBalance(target, dto.Quantity);
+        await SetPhysicalAsync(source, dto.ProductId, dto.SourceWarehouseId, source.PhysicalQuantity - dto.Quantity, cancellationToken);
+        await SetPhysicalAsync(target, dto.ProductId, dto.TargetWarehouseId, targetQuantity, cancellationToken);
+        await RecordMovementAsync(dto.ProductId, dto.SourceWarehouseId, dto.TargetWarehouseId, MovementType.Transfer,
+            dto.Quantity, note, cancellationToken);
     }
 
     public async Task AdjustInventoryAsync(InventoryAdjustmentDto dto, CancellationToken cancellationToken = default)
     {
         if (dto.ActualPhysicalQuantity < 0)
-        {
             throw new NegativeStockException("Fyzický stav při inventuře nesmí být záporný.");
-        }
+        var note = ReadNote(dto.Reason, "");
+        if (note.Length == 0) throw new DrevenkaException("Zadejte důvod inventurní korekce.");
+        await RequireLocationAsync(dto.ProductId, dto.WarehouseId, cancellationToken);
+        var balance = await FindBalanceAsync(dto.ProductId, dto.WarehouseId, cancellationToken);
+        if (dto.ActualPhysicalQuantity < (balance?.ReservedQuantity ?? 0))
+            throw new DrevenkaException($"Napočtený stav je nižší než počet rezervovaných kusů ({balance!.ReservedQuantity}). Nejprve upravte otevřené objednávky.");
 
-        var stock = (await _stockRepo.FindAsync(
-            s => s.ProductId == dto.ProductId && s.WarehouseId == dto.WarehouseId, cancellationToken))
-            .FirstOrDefault();
+        var difference = dto.ActualPhysicalQuantity - (balance?.PhysicalQuantity ?? 0);
+        if (difference == 0) return;
 
-        if (stock == null)
+        await SetPhysicalAsync(balance, dto.ProductId, dto.WarehouseId, dto.ActualPhysicalQuantity, cancellationToken);
+        await RecordMovementAsync(dto.ProductId, difference < 0 ? dto.WarehouseId : null,
+            difference > 0 ? dto.WarehouseId : null, difference > 0 ? MovementType.InventorySurplus : MovementType.InventoryLoss,
+            Math.Abs(difference), note, cancellationToken);
+    }
+
+    private async Task RequireLocationAsync(int productId, int warehouseId, CancellationToken cancellationToken)
+    {
+        if (await products.GetByIdAsync(productId, cancellationToken) == null)
+            throw new EntityNotFoundException(nameof(Product), productId);
+        var location = await warehouses.GetByIdAsync(warehouseId, cancellationToken)
+            ?? throw new EntityNotFoundException(nameof(Warehouse), warehouseId);
+        if (!location.IsActive) throw new DrevenkaException("Tento sklad je neaktivní.");
+    }
+
+    private async Task<StockItem?> FindBalanceAsync(int productId, int warehouseId, CancellationToken cancellationToken) =>
+        (await stock.FindAsync(item => item.ProductId == productId && item.WarehouseId == warehouseId, cancellationToken)).SingleOrDefault();
+
+    private async Task SetPhysicalAsync(StockItem? balance, int productId, int warehouseId, int quantity, CancellationToken cancellationToken)
+    {
+        if (balance == null)
         {
-            stock = new StockItem
-            {
-                ProductId = dto.ProductId,
-                WarehouseId = dto.WarehouseId,
-                PhysicalQuantity = 0,
-                ReservedQuantity = 0
-            };
-            await _stockRepo.AddAsync(stock, cancellationToken);
+            await stock.AddAsync(new StockItem { ProductId = productId, WarehouseId = warehouseId, PhysicalQuantity = quantity },
+                cancellationToken);
+            return;
         }
+        balance.PhysicalQuantity = quantity;
+        stock.Update(balance);
+    }
 
-        var difference = dto.ActualPhysicalQuantity - stock.PhysicalQuantity;
-        if (difference == 0)
+    private async Task RecordMovementAsync(int productId, int? source, int? target, MovementType type, int quantity,
+        string note, CancellationToken cancellationToken)
+    {
+        await movements.AddAsync(new StockMovement
         {
-            return; // Stav sedí přesně, netřeba korekce
-        }
+            ProductId = productId, SourceWarehouseId = source, TargetWarehouseId = target, MovementType = type,
+            Quantity = quantity, Note = note, Timestamp = DateTime.UtcNow
+        }, cancellationToken);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+    }
 
-        if (dto.ActualPhysicalQuantity < stock.ReservedQuantity)
+    private static void RequirePositiveQuantity(int quantity)
+    {
+        if (quantity <= 0) throw new DrevenkaException("Množství musí být větší než 0.");
+    }
+
+    private static int AddToBalance(StockItem? balance, int quantity)
+    {
+        var total = (long)(balance?.PhysicalQuantity ?? 0) + quantity;
+        if (total > int.MaxValue) throw new DrevenkaException("Výsledné množství převyšuje povolený limit skladu.");
+        return (int)total;
+    }
+
+    private static string ReadNote(string? input, string fallback)
+    {
+        var note = input?.Trim() ?? "";
+        if (note.Length > 500) throw new DrevenkaException("Poznámka může mít nejvýše 500 znaků.");
+        return note.Length == 0 ? fallback : note;
+    }
+
+    private static ProductStockOverviewDto MapOverview(Product product, IEnumerable<StockItem> balances, IReadOnlyList<Warehouse> locations)
+    {
+        var byWarehouse = balances.ToDictionary(balance => balance.WarehouseId);
+        var rows = locations.OrderBy(location => location.Id).Select(location =>
         {
-            throw new DrevenkaException(
-                $"Inventurní stav ({dto.ActualPhysicalQuantity}) nemůže být nižší než aktuální rezervace ({stock.ReservedQuantity}) pro otevřené objednávky.");
-        }
-
-        var movementType = difference > 0 ? MovementType.InventorySurplus : MovementType.InventoryLoss;
-        var absDifference = Math.Abs(difference);
-
-        stock.PhysicalQuantity = dto.ActualPhysicalQuantity;
-        _stockRepo.Update(stock);
-
-        var movement = new StockMovement
-        {
-            ProductId = dto.ProductId,
-            SourceWarehouseId = difference < 0 ? dto.WarehouseId : null,
-            TargetWarehouseId = difference > 0 ? dto.WarehouseId : null,
-            MovementType = movementType,
-            Quantity = absDifference,
-            Timestamp = DateTime.UtcNow,
-            Note = $"Inventurní korekce: {dto.Reason}"
-        };
-        await _movementRepo.AddAsync(movement, cancellationToken);
-
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
+            var balance = byWarehouse.GetValueOrDefault(location.Id);
+            return new WarehouseStockDto(location.Id, location.Name, balance?.PhysicalQuantity ?? 0,
+                balance?.ReservedQuantity ?? 0, balance?.AvailableQuantity ?? 0);
+        }).ToList();
+        var physical = rows.Sum(row => (long)row.PhysicalQuantity);
+        var reserved = rows.Sum(row => (long)row.ReservedQuantity);
+        return new ProductStockOverviewDto(product.Id, product.Sku, product.Name, physical, reserved, physical - reserved,
+            product.MinStockLevel, physical < product.MinStockLevel, rows);
     }
 }

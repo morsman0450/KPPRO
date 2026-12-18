@@ -1,39 +1,30 @@
 services:
-  # Relační databáze PostgreSQL
   db:
     image: postgres:16-alpine
-    container_name: drevenka_postgres
-    restart: always
+    restart: unless-stopped
     environment:
       POSTGRES_DB: drevenka_db
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-    ports:
-      - "5432:5432"
+      POSTGRES_HOST_AUTH_METHOD: ${DREVENKA_DB_AUTH_METHOD:-trust}
+      POSTGRES_PASSWORD: ${DREVENKA_DB_PASSWORD:-}
     volumes:
       - drevenka_pgdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d drevenka_db"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
+      interval: 3s
+      timeout: 3s
+      retries: 10
 
-  # Backend REST API aplikace (.NET 10)
   api:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    container_name: drevenka_api
-    restart: on-failure
+    build: .
+    restart: unless-stopped
     depends_on:
       db:
         condition: service_healthy
     environment:
-      - ConnectionStrings__DefaultConnection=Host=db;Port=5432;Database=drevenka_db;Username=postgres;Password=postgres
-      - ASPNETCORE_ENVIRONMENT=Development
-      - ASPNETCORE_URLS=http://+:5000
+      ConnectionStrings__DefaultConnection: "Host=db;Database=drevenka_db;Username=postgres;Password=${DREVENKA_DB_PASSWORD:-}"
     ports:
-      - "5000:5000"
+      - "${DREVENKA_PORT:-5000}:5000"
 
 volumes:
   drevenka_pgdata:

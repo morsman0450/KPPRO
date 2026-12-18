@@ -97,6 +97,12 @@ namespace Drevenka.Infrastructure.Migrations
                         .HasPrecision(18, 2)
                         .HasColumnType("numeric(18,2)");
 
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
                     b.HasKey("Id");
 
                     b.HasIndex("CustomerId");
@@ -212,6 +218,12 @@ namespace Drevenka.Infrastructure.Migrations
                     b.Property<int>("ReservedQuantity")
                         .HasColumnType("integer");
 
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
                     b.Property<int>("WarehouseId")
                         .HasColumnType("integer");
 
@@ -224,6 +236,8 @@ namespace Drevenka.Infrastructure.Migrations
 
                     b.ToTable("StockItems", t =>
                         {
+                            t.HasCheckConstraint("CK_StockItem_PhysicalQuantity_CoversReservations", "\"PhysicalQuantity\" >= \"ReservedQuantity\"");
+
                             t.HasCheckConstraint("CK_StockItem_PhysicalQuantity_NonNegative", "\"PhysicalQuantity\" >= 0");
 
                             t.HasCheckConstraint("CK_StockItem_ReservedQuantity_NonNegative", "\"ReservedQuantity\" >= 0");

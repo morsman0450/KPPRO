@@ -70,7 +70,18 @@ public class Repository<T> : IRepository<T> where T : class
 
     public virtual async Task<IReadOnlyList<T>> FindAsync(Expression<Func<T, bool>> predicate, CancellationToken cancellationToken = default)
     {
-        return await _dbSet.Where(predicate).ToListAsync(cancellationToken);
+        IQueryable<T> query = _dbSet;
+        if (typeof(T) == typeof(Order))
+        {
+            query = _context.Orders.Include(o => o.Items).ThenInclude(i => i.Product)
+                .ThenInclude(p => p.ProductCategories).Cast<T>();
+        }
+        if (typeof(T) == typeof(StockMovement))
+        {
+            query = _context.StockMovements.Include(m => m.Product)
+                .Include(m => m.SourceWarehouse).Include(m => m.TargetWarehouse).Cast<T>();
+        }
+        return await query.Where(predicate).ToListAsync(cancellationToken);
     }
 
     public virtual async Task AddAsync(T entity, CancellationToken cancellationToken = default)

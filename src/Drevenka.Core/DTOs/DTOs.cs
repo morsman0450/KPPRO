@@ -60,9 +60,9 @@ public record ProductStockOverviewDto(
     int ProductId,
     string Sku,
     string ProductName,
-    int TotalPhysicalQuantity,
-    int TotalReservedQuantity,
-    int TotalAvailableQuantity,
+    long TotalPhysicalQuantity,
+    long TotalReservedQuantity,
+    long TotalAvailableQuantity,
     int MinStockLevel,
     bool IsBelowMinStock,
     List<WarehouseStockDto> WarehouseStocks
@@ -72,14 +72,26 @@ public record LowStockProductDto(
     int ProductId,
     string Sku,
     string Name,
-    int CurrentPhysicalStock,
+    long CurrentPhysicalStock,
     int MinStockLevel,
-    int RecommendedReorderQuantity
+    long RecommendedReorderQuantity
 );
 
 public record MonthlyRevenueByCategoryDto(
     int CategoryId,
     string CategoryName,
-    int TotalItemsSold,
+    long TotalItemsSold,
     decimal TotalRevenue
 );
+
+public record ReceiveStockDto(int ProductId, int WarehouseId, int Quantity, string Note);
+
+public record ProductInputDto(string Sku, string Name, string? Description, decimal PurchasePrice,
+    decimal SellingPrice, int MinStockLevel, IReadOnlyList<int> CategoryIds);
+
+public record CategoryInputDto(string Name, string? Description);
+
+public record CustomerInputDto(string Name, string? Email, string? Phone, string? Address);
+
+public record MonthlyRevenueDto(IReadOnlyList<MonthlyRevenueByCategoryDto> Categories, decimal TotalMonthlyRevenue,
+    long TotalMonthlyItemsSold);

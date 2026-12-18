@@ -1,80 +1,70 @@
+using Drevenka.Core.Exceptions;
 using Drevenka.Core.Interfaces;
 using Drevenka.Core.Services;
 using Drevenka.Infrastructure.Data;
 using Drevenka.Infrastructure.Repositories;
 using Drevenka.Infrastructure.Seeding;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 var builder = WebApplication.CreateBuilder(args);
-
-// 1. Databáze (PostgreSQL)
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
-    ?? "Host=localhost;Port=5432;Database=drevenka_db;Username=postgres;Password=postgres";
+    ?? throw new InvalidOperationException("Nastavte ConnectionStrings__DefaultConnection.");
 
-builder.Services.AddDbContext<DrevenkaDbContext>(options =>
-    options.UseNpgsql(connectionString, b => b.MigrationsAssembly("Drevenka.Infrastructure")));
-
-// 2. Registrace repozitářů a UnitOfWork
+builder.Services.AddDbContext<DrevenkaDbContext>(options => options.UseNpgsql(connectionString));
 builder.Services.AddScoped(typeof(IRepository<>), typeof(Repository<>));
 builder.Services.AddScoped<IUnitOfWork, UnitOfWork>();
-
-// 3. Registrace doménových služeb
 builder.Services.AddScoped<IStockService, StockService>();
 builder.Services.AddScoped<IOrderService, OrderService>();
 builder.Services.AddScoped<IReportingService, ReportingService>();
-
-// 4. Kontrolery a Swagger UI
+builder.Services.AddScoped<CatalogService>();
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen(c =>
+builder.Services.AddSwaggerGen(options => options.SwaggerDoc("v1", new()
 {
-    c.SwaggerDoc("v1", new()
-    {
-        Title = "Dřevěnka s.r.o. - Skladový systém API",
-        Version = "v1",
-        Description = "Informační systém pro správu skladových zásob, rezervací a expedice malého e-shopu (PPRO semestrální projekt)"
-    });
-});
+    Title = "Dřevěnka – Skladový systém API",
+    Version = "v1"
+}));
 
 var app = builder.Build();
-
-// 5. Automatická migrace a seedování dat při startu
 using (var scope = app.Services.CreateScope())
 {
-    var services = scope.ServiceProvider;
-    var logger = services.GetRequiredService<ILogger<Program>>();
+    var context = scope.ServiceProvider.GetRequiredService<DrevenkaDbContext>();
+    await context.Database.MigrateAsync();
+    await using var transaction = await context.Database.BeginTransactionAsync();
+    await DatabaseSeeder.SeedAsync(context);
+    await transaction.CommitAsync();
+}
+
+app.Use(async (http, next) =>
+{
     try
     {
-        var context = services.GetRequiredService<DrevenkaDbContext>();
-        if (context.Database.IsRelational())
-        {
-            logger.LogInformation("Aplikuji databázové migrace...");
-            await context.Database.MigrateAsync();
-            logger.LogInformation("Migrace úspěšně dokončeny.");
-
-            logger.LogInformation("Inicializuji výchozí syntetická testovací data...");
-            await DatabaseSeeder.SeedAsync(context);
-            logger.LogInformation("Syntetická data úspěšně nahrána.");
-        }
+        await next(http);
     }
-    catch (Exception ex)
+    catch (DrevenkaException error)
     {
-        logger.LogWarning(ex, "Automatická migrace/seed databáze byla přeskočena (databáze zatím neběží nebo je v offline režimu).");
+        http.Response.StatusCode = error is EntityNotFoundException ? 404 : 400;
+        if (error is InsufficientStockException stock)
+            await http.Response.WriteAsJsonAsync(new { error = "INSUFFICIENT_STOCK", message = error.Message,
+                stock.ProductId, requested = stock.RequestedQuantity, available = stock.AvailableQuantity });
+        else
+            await http.Response.WriteAsJsonAsync(new { message = error.Message });
     }
-}
-
-// 6. HTTP pipeline
-if (app.Environment.IsDevelopment() || true) // Povoleno i pro Docker prostředí
-{
-    app.UseSwagger();
-    app.UseSwaggerUI(c =>
+    catch (DbUpdateConcurrencyException)
     {
-        c.SwaggerEndpoint("/swagger/v1/swagger.json", "Dřevěnka API v1");
-        c.RoutePrefix = "swagger";
-    });
-}
-
-app.UseAuthorization();
+        http.Response.StatusCode = 409;
+        await http.Response.WriteAsJsonAsync(new { message = "Záznam mezitím změnil jiný uživatel. Obnovte údaje a zkuste akci znovu." });
+    }
+    catch (DbUpdateException error) when (error.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+    {
+        http.Response.StatusCode = 409;
+        await http.Response.WriteAsJsonAsync(new { message = "Záznam už existuje nebo byl mezitím vytvořen. Obnovte údaje a zkuste akci znovu." });
+    }
+});
+app.UseDefaultFiles();
+app.UseStaticFiles();
+app.UseSwagger();
+app.UseSwaggerUI(options => options.SwaggerEndpoint("/swagger/v1/swagger.json", "Dřevěnka API v1"));
 app.MapControllers();
-
 app.Run();

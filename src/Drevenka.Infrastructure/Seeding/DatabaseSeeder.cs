@@ -167,7 +167,7 @@ public static class DatabaseSeeder
             await context.StockItems.AddRangeAsync(stockItems, cancellationToken);
 
             // Počáteční pohyby (Receipt)
-            var movements = stockItems.Select(s => new StockMovement
+            var movements = stockItems.Where(s => s.PhysicalQuantity > 0).Select(s => new StockMovement
             {
                 ProductId = s.ProductId,
                 SourceWarehouseId = null,
@@ -252,6 +252,14 @@ public static class DatabaseSeeder
 
             demoOrder.Items = items;
             await context.Orders.AddAsync(demoOrder, cancellationToken);
+
+            // Stejně jako skutečná expedice musí demo objednávka změnit i fyzický stav.
+            foreach (var item in items)
+            {
+                var balance = await context.StockItems.SingleAsync(stock => stock.ProductId == item.ProductId
+                    && stock.WarehouseId == item.WarehouseId, cancellationToken);
+                balance.PhysicalQuantity -= item.Quantity;
+            }
 
             // Auditní pohyb expedice pro demo objednávku
             await context.StockMovements.AddAsync(new StockMovement

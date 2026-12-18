@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#252d24">
+  <title>Dřevěnka · Skladový systém</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#content">Přeskočit na obsah</a>
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <a class="brand" href="#prehled">
+        <span class="brand-mark"><i class="bi bi-tree-fill" aria-hidden="true"></i></span>
+        <span><strong>Dřevěnka</strong><small>Skladový systém</small></span>
+      </a>
+      <nav class="navigation" aria-label="Hlavní navigace">
+        <a href="#prehled"><i class="bi bi-grid" aria-hidden="true"></i>Přehled</a>
+        <a href="#zasoby"><i class="bi bi-box-seam" aria-hidden="true"></i>Zásoby a produkty</a>
+        <a href="#objednavky"><i class="bi bi-receipt" aria-hidden="true"></i>Objednávky</a>
+        <a href="#pohyby"><i class="bi bi-arrow-left-right" aria-hidden="true"></i>Skladové pohyby</a>
+        <a href="#zakaznici"><i class="bi bi-people" aria-hidden="true"></i>Zákazníci</a>
+        <a href="#obrat"><i class="bi bi-bar-chart" aria-hidden="true"></i>Měsíční obrat</a>
+      </nav>
+      <div class="sidebar-foot"><i class="bi bi-building" aria-hidden="true"></i><span>Dřevěnka s.r.o.</span></div>
+    </aside>
+    <div class="workspace">
+      <header class="topbar">
+        <div class="breadcrumb">
+          <button type="button" class="icon-button menu-button" id="menu" aria-label="Otevřít navigaci" aria-controls="sidebar" aria-expanded="false"><i class="bi bi-list" aria-hidden="true"></i></button>
+          <span class="breadcrumb-root">Skladový systém</span><i class="bi bi-chevron-right breadcrumb-arrow" aria-hidden="true"></i><strong id="breadcrumb">Přehled</strong>
+        </div>
+        <a class="top-link" href="#zasoby"><i class="bi bi-geo-alt" aria-hidden="true"></i> Sklady</a>
+      </header>
+      <main id="content" tabindex="-1"><p class="empty">Načítám přehled…</p></main>
+    </div>
+  </div>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+</body>
+</html>

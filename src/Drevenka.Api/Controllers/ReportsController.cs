@@ -21,17 +21,18 @@ public class ReportsController : ControllerBase
     [HttpGet("monthly-revenue")]
     public async Task<IActionResult> GetMonthlyRevenue([FromQuery] int? year, [FromQuery] int? month, CancellationToken cancellationToken)
     {
-        var targetYear = year ?? DateTime.UtcNow.Year;
-        var targetMonth = month ?? DateTime.UtcNow.Month;
+        var now = TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTime.UtcNow, "Europe/Prague");
+        var targetYear = year ?? now.Year;
+        var targetMonth = month ?? now.Month;
 
-        var report = await _reportingService.GetMonthlyRevenueByCategoryAsync(targetYear, targetMonth, cancellationToken);
+        var report = await _reportingService.GetMonthlyRevenueAsync(targetYear, targetMonth, cancellationToken);
         return Ok(new
         {
             year = targetYear,
             month = targetMonth,
-            categories = report,
-            totalMonthlyRevenue = report.Sum(r => r.TotalRevenue),
-            totalMonthlyItemsSold = report.Sum(r => r.TotalItemsSold)
+            report.Categories,
+            report.TotalMonthlyRevenue,
+            report.TotalMonthlyItemsSold
         });
     }
 

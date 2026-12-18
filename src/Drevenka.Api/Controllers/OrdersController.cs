@@ -78,6 +78,10 @@ public class OrdersController : ControllerBase
         }
     }
 
+    [HttpPut("{id:int}")]
+    public async Task<IActionResult> UpdateOrder(int id, [FromBody] CreateOrderDto dto, CancellationToken cancellationToken) =>
+        Ok(await _orderService.UpdateOrderAsync(id, dto, cancellationToken));
+
     /// <summary>
     /// Provede expedici objednávky.
     /// Fyzicky odepíše zboží z regálů daného skladu a zapíše neměnný výdejový pohyb do auditního deníku (StockMovement).

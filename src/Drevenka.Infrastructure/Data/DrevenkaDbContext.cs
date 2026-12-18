@@ -71,6 +71,7 @@ public class DrevenkaDbContext : DbContext
         {
             entity.HasKey(e => e.Id);
             entity.HasIndex(e => new { e.ProductId, e.WarehouseId }).IsUnique();
+            entity.Property<uint>("Version").IsRowVersion();
 
             entity.HasOne(e => e.Product)
                 .WithMany(p => p.StockItems)
@@ -85,6 +86,7 @@ public class DrevenkaDbContext : DbContext
             // Databázové integritní omezení: zásoba NESMÍ být záporná!
             entity.ToTable(t =>
             {
+                t.HasCheckConstraint("CK_StockItem_PhysicalQuantity_CoversReservations", "\"PhysicalQuantity\" >= \"ReservedQuantity\"");
                 t.HasCheckConstraint("CK_StockItem_PhysicalQuantity_NonNegative", "\"PhysicalQuantity\" >= 0");
                 t.HasCheckConstraint("CK_StockItem_ReservedQuantity_NonNegative", "\"ReservedQuantity\" >= 0");
             });
@@ -104,6 +106,7 @@ public class DrevenkaDbContext : DbContext
         {
             entity.HasKey(e => e.Id);
             entity.Property(e => e.TotalAmount).HasPrecision(18, 2);
+            entity.Property<uint>("Version").IsRowVersion();
 
             entity.HasOne(e => e.Customer)
                 .WithMany(c => c.Orders)
