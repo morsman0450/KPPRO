@@ -1,5 +1,9 @@
 # Sklad pro malý e-shop (Dřevěnka s.r.o.)
 
+Česká webová aplikace eviduje katalog, zásoby ve dvou skladech, zákazníky a objednávky. Na přehledu ukazuje produkty k doplnění a poslední skladové pohyby.
+
+Technická dokumentace: [PDF k odevzdání](docs/PPRO-Drevenka-dokumentace.pdf) · [Editovatelný Word](docs/PPRO-Drevenka-dokumentace.docx).
+
 Semestrální projekt pro předmět **Pokročilé programování (PPRO)**, FIM UHK  
 Akademický rok: **ZS 2026/2027**  
 Zvolené zadání: **Zadání B – Sklad pro malý e-shop**  
@@ -54,7 +58,7 @@ Pan Petr Doležal podniká 10 let v prodeji dřevěných hraček (cca 400 polož
 Následující rozhodnutí závazně řeší nejasnosti klienta a slouží jako podklad pro obhajobu:
 
 1. **Objednávka ze dvou skladů naráz**  
-   *Rozhodnutí:* Položky jedné objednávky se primárně alokují z centrálního skladu v Hradci Králové. Pokud tam zásoba nestačí a je k dispozici v Třebechovicích, systém umožní rozdělit výdej položek mezi sklady v rámci jedné zákaznické objednávky. Zákazník dostává jednu objednávku a jeden daňový doklad.
+   *Rozhodnutí:* Položky jedné objednávky se primárně alokují z centrálního skladu v Hradci Králové. Pokud tam zásoba nestačí a je k dispozici v Třebechovicích, systém umožní rozdělit výdej položek mezi sklady v rámci jedné zákaznické objednávky. Navenek zůstává jedna objednávka. Každá její skladová položka nese vlastní sklad výdeje.
 
 2. **Co znamená „dost zásob“ a okamžik odečtení**  
    *Rozhodnutí:* Systém striktně odděluje fyzický stav a rezervované množství:  
@@ -62,19 +66,22 @@ Následující rozhodnutí závazně řeší nejasnosti klienta a slouží jako 
    Zboží se **rezervuje okamžitě při vytvoření objednávky** (tím se zamezí přeprodání jinému zákazníkovi). **Fyzický odpis ze skladu** proběhne až ve chvíli fyzického zabalení a expedice (`EXPEDOVÁNO`), kdy se současně zapíše transakční výdejový pohyb do deníku pohybů.
 
 3. **Záporný stav a inventura**  
-   *Rozhodnutí:* Záporný stav zásob je v systému striktně zakázán na úrovni databázového omezení (`CHECK (quantity >= 0)`). Pokud v garáži realita nesedí s evidencí, systém neumožní jít do mínusu, ale poskytuje funkci **Inventurní vyrovnání**. Ta vygeneruje speciální auditovaný pohyb (`INVENTURA_MANKO` nebo `INVENTURA_PREBYTEK`) s povinným komentářem obsluhy a nastaví fyzický stav na skutečně napočítanou hodnotu.
+   *Rozhodnutí:* Záporný stav zásob je v systému striktně zakázán na úrovni databázového omezení (`CHECK (quantity >= 0)`). Pokud v garáži realita nesedí s evidencí, systém neumožní jít do mínusu, ale poskytuje funkci **Inventurní vyrovnání**. Ta vygeneruje speciální auditovaný pohyb (`INVENTURA_MANKO` nebo `INVENTURA_PREBYTEK`) s povinným komentářem obsluhy a nastaví fyzický stav na skutečně napočítanou hodnotu. Pokud je počet nižší než počet rezervovaných kusů, je třeba nejdřív upravit nebo stornovat otevřené objednávky.
 
 4. **Varianty produktu**  
    *Rozhodnutí:* Každá varianta (např. barevné provedení téže dřevěné káči) je v databázi evidována jako **samostatný produkt s vlastním unikátním kódem (SKU)** a vlastní skladovou zásobou. Produkty mohou sdílet stejný název modelu a stejné kategorie. Tento přístup zachovává naprostou čistotu skladové evidence.
 
 5. **Změna objednávky po zaplacení**  
-   *Rozhodnutí:* Úprava objednávky je povolena **pouze do okamžiku expedice** (stavy `PŘIJATA` nebo `ZPRACOVÁVÁ_SE`). Při odebrání či přidání položky systém uvolní nebo vytvoří příslušné rezervace. Jakmile je objednávka přepnuta do stavu `EXPEDOVÁNO`, je uzamčena proti dalším změnám a případná změna se řeší standardní vratkou/reklamací nebo novou objednávkou.
+   *Rozhodnutí:* Úprava objednávky je povolena **pouze do okamžiku expedice** (stavy `Pending` nebo `Confirmed`). Při odebrání či přidání položky systém uvolní nebo vytvoří příslušné rezervace. U existujícího produktu se při změně množství zachová původní cena. Nově přidaný produkt přebírá aktuální ceníkovou cenu. Jakmile je objednávka přepnuta do stavu `EXPEDOVÁNO`, je uzamčena proti dalším změnám a případná změna se řeší standardní vratkou/reklamací nebo novou objednávkou.
+
+6. **Minimum a měsíční obrat**
+   Minimum se porovnává se součtem fyzických kusů v obou skladech. Doporučené množství pokryje rozdíl do minima. Obrat vychází z data expedice v časovém pásmu `Europe/Prague` a z uložené jednotkové ceny. Produkt patří do všech svých aktuálních kategorií. Souhrn obratu počítá každou prodanou položku jednou, včetně položek bez kategorie.
 
 ---
 
 ## 3. Návrh architektury aplikace
 
-Aplikace striktně dodržuje **třívrstvou architekturu se závislostmi jedním směrem** podle požadavků PPRO.
+Aplikace má tři vrstvy. Prezentační vrstva volá aplikační služby. Ty pracují s rozhraními repozitářů v projektu Core. Infrastructure tato rozhraní implementuje, takže Core neodkazuje na EF Core ani PostgreSQL. `Program.cs` je místo, kde se všechny závislosti propojí.
 
 ```
 ┌────────────────────────────────────────────────────────┐
@@ -109,7 +116,7 @@ Aplikace striktně dodržuje **třívrstvou architekturu se závislostmi jedním
 
 ## 4. Datový model (Entity a vazby)
 
-Model obsahuje **8 entit** (minimum je 5) a **2 vazby M:N** (minimum je 1):
+Model obsahuje **9 entit** (minimum je 5) a **2 vazby M:N** (minimum je 1):
 
 1. **`Product` (Produkt/varianta):** Id, SKU kód, název, popis, nákupní cena, prodejní cena, minimální požadovaná zásoba.
 2. **`Category` (Kategorie):** Id, název, popis.
@@ -117,7 +124,7 @@ Model obsahuje **8 entit** (minimum je 5) a **2 vazby M:N** (minimum je 1):
 4. **`Warehouse` (Sklad):** Id, název (Hradec Králové, Třebechovice), lokace/popis, jeAktivni.
 5. **`StockItem` (Skladová zásoba):** Id, ProductId, WarehouseId, FyzickéMnožství, RezervovanéMnožství (s integritním omezením `Fyzické >= Rezervované` a `Fyzické >= 0`).
 6. **`Customer` (Zákazník):** Id, jméno, příjmení, e-mail, telefon, adresa (nemaže se).
-7. **`Order` (Objednávka):** Id, CustomerId, DatumVytvoření, StavObjednávky (`PŘIJATA`, `REZERVACE_POTVRZENA`, `EXPEDOVÁNA`, `STORNOVÁNA`), CelkováČástka.
+7. **`Order` (Objednávka):** Id, CustomerId, DatumVytvoření, StavObjednávky (`Pending`, `Confirmed`, `Dispatched`, `Cancelled`), CelkováČástka.
 8. **`OrderItem` (Položka objednávky – M:N mezi Order a Product):** Id, OrderId, ProductId, WarehouseId (odkud se expeduje), Množství, JednotkováCena (zafixovaná historická cena v okamžiku prodeje).
 9. **`StockMovement` (Deník skladových pohybů / Audit ledger):** Id, ProductId, ZdrojovýSkladId (nullable pro nákup), CílovýSkladId (nullable pro prodej), TypPohybu (`PŘÍJEM_NÁKUP`, `VÝDEJ_OBJEDNÁVKA`, `PŘESUN_MEZI_SKLADY`, `INVENTURA_MANKO`, `INVENTURA_PŘEBYTEK`), Množství, DatumAČas, ReferenčníObjednávkaId (nullable), Poznámka.
 
@@ -213,40 +220,63 @@ erDiagram
 
 ## 5. Kontrolní seznam povinného minima PPRO
 
-- [x] **Tři vrstvy se závislostmi jedním směrem:** Web/API $\to$ Core/App $\to$ Data/Infrastructure.
-- [x] **Relační databáze v Dockeru s verzovanými migracemi:** PostgreSQL + automatické aplikování migrací při startu.
-- [x] **Minimálně 5 entit a alespoň jedna vazba M:N:** 9 entit, 2 vazby M:N (`ProductCategory`, `OrderItem`).
-- [x] **Automatizované testy:**
-  - Jednotkové testy: validace výpočtu dostupné zásoby, zamezení rezervace při nedostatku, fixace cen položek.
-  - Integrační test: vytvoření objednávky, rezervace a úspěšné provedení fyzické expedice se zápisem do `StockMovement` proti běžící testovací databázi.
-- [x] **docker compose up a aplikace běží:** Jediný příkaz nastartuje databázi i aplikační server bez nutnosti ručních zásahů.
-- [x] **Průběžná historie na GitHubu:** Verzování od začátku semestru.
-- [x] **Syntetická data:** Žádné reálné osobní údaje, pouze generovaná data dřevěných hraček a fiktivních zákazníků.
-- [x] **Žádná hesla v repozitáři:** Všechny konfigurační klíče a hesla k DB načítána z proměnných prostředí.
-
----
+- Tři vrstvy. ASP.NET Core API a statický web, aplikační logika v Core, EF Core s PostgreSQL v Infrastructure.
+- Devět entit, vazby M:N přes `ProductCategory` a `OrderItem`, verzované migrace a databáze v Dockeru.
+- Automatické testy pravidel i samostatný integrační test proti PostgreSQL.
+- Sestavení a spuštění přes Docker Compose.
+- Technická dokumentace ve Wordu a v PDF v adresáři `docs/`.
+- Skutečné konzultace a průběh semestru zaznamenává autor projektu. GitHub zobrazuje skutečné commity a datum jejich provedení.
 
 ## 6. Spuštění aplikace krok za krokem
 
-### Prerekvizity
-* Docker & Docker Compose
+Vyžaduje Docker s příkazem `docker compose` a volný port 5000. V terminálu přejděte do kořene repozitáře a spusťte:
 
-### Spuštění
 ```bash
 docker compose up --build
 ```
-Aplikace automaticky:
-1. Nastartuje PostgreSQL databázi na portu `5432`.
-2. Provede veškeré migrace schématu.
-3. Naplní databázi výchozími syntetickými daty (sklady Hradec a Třebechovice, kategorie, produkty, demo zákazníci).
-4. Zpřístupní webové API na adrese `http://localhost:5000` (Swagger UI na `http://localhost:5000/swagger`).
 
----
+Compose spustí PostgreSQL a po kontrole dostupnosti databáze spustí API. Aplikace aplikuje migrace a do prázdné databáze vloží syntetické produkty, oba sklady, zákazníky a ukázkovou expedici.
 
-## 7. Deník změn a reakcí na konzultace („Klient na cvičení“)
+- Aplikace: <http://localhost:5000>
+- Swagger: <http://localhost:5000/swagger>
+- Školní demo používá syntetická data a lokální web bez přihlášení. PostgreSQL je ve výchozím nastavení dostupný jen uvnitř sítě Compose. Hostitelský port webu lze upravit proměnnou `DREVENKA_PORT`.
+- Máte-li databázový svazek ze starší verze s heslem, nastavte `DREVENKA_DB_PASSWORD` na stávající hodnotu v lokálním ignorovaném `.env`. Pro novou databázi s heslem lze zároveň nastavit `DREVENKA_DB_AUTH_METHOD=scram-sha-256`.
+- `docker compose down` zastaví služby a ponechá databázová data ve svazku.
 
-*Tato sekce slouží pro záznam požadavků a úprav zadaných vyučujícím během semestrálních cvičení.*
+### První průchod aplikací
 
-| Datum cvičení | Požadavek klienta / změna | Dopad na model a kód | Stav realizace |
-| :--- | :--- | :--- | :--- |
-| *23. 10. 2026* | Výchozí schválení zadání B a otevřených bodů | Vytvořen základní datový model a architektura | Dokončeno |
+1. V **Přehledu** uvidíte například vláčkodráhu a hasičské auto pod minimem.
+2. V **Zásobách a produktech** vyhledejte červenou káču. Porovnejte fyzické, rezervované a dostupné kusy v obou skladech. Zkuste upravit cenu nebo kategorii.
+3. V **Objednávkách** vyberte ukázkového zákazníka a rezervujte více kusů červené káči, než se nachází v hlavním skladu, avšak méně než součet obou skladů. V detailu se zobrazí dva řádky se sklady. Zkuste také množství nad součtem volných zásob.
+4. Změňte ceníkovou cenu produktu a otevřete původní objednávku. Cena položky zůstane fixovaná. Po expedici se sníží fyzický stav a v **Skladových pohybech** přibude výdej z každého použitého skladu.
+5. Ve **Skladových pohybech** zapište příjem, přesun a inventurní rozdíl. Vyzkoušejte filtr podle skladu a produktu.
+6. V **Měsíčním obratu** vyberte měsíc expedice a porovnejte souhrn a částky po kategoriích.
+
+## 7. Automatizované testy
+
+Pro lokální testy je potřeba SDK .NET 10. Standardní příkaz spustí osm testů doménové a aplikační logiky včetně scénáře s EF Core InMemory. PostgreSQL scénář se zapne připojením k testovacímu serveru. Test si založí samostatnou databázi s náhodným názvem, aplikuje migrace a po dokončení ji odstraní.
+
+```bash
+dotnet test Drevenka.slnx
+docker run -d --rm --name drevenka-test-db -e POSTGRES_HOST_AUTH_METHOD=trust -p 127.0.0.1:55432:5432 postgres:16-alpine
+docker exec drevenka-test-db pg_isready -U postgres
+DREVENKA_TEST_DB='Host=127.0.0.1;Port=55432;Database=postgres;Username=postgres' dotnet test Drevenka.slnx
+docker stop drevenka-test-db
+```
+
+Počkejte, až `pg_isready` vrátí `accepting connections`. V PowerShellu nastavte proměnnou příkazem `$env:DREVENKA_TEST_DB = 'Host=127.0.0.1;Port=55432;Database=postgres;Username=postgres'` a spusťte `dotnet test Drevenka.slnx` samostatně.
+
+Scénář proti PostgreSQL ověřuje rezervaci z obou skladů, odmítnutí přeprodeje, změnu položek, fixovanou cenu, expedici, obrat, odmítnutí zastaralého souběžného zápisu a databázová omezení skladových zásob a deníku. Ověření proti PostgreSQL 16 dne 18. 12. 2026 dokončilo 9 testů úspěšně. V prohlížeči Chromium prošel postup od vytvoření produktu po expedici a obrat, včetně ověření navigace při šířce 390 pixelů. Docker Compose v cloudu spustil PostgreSQL i API z předem sestaveného balíčku. Čisté sestavení Docker obrazu bylo v cloudu přerušeno kvůli docházejícímu místu na disku.
+
+## 8. Deník změn a reakcí na konzultace
+
+| Datum | Změna | Dopad na projekt |
+| :--- | :--- | :--- |
+| 23. 10. 2026 | Základ zadání B | Výchozí datový model, API, migrace a základní testy. |
+| 18. 12. 2026 | Doplnění požadavků zadání B | Obsluha v českém webu, správa katalogu a zákazníků, dělená rezervace, editace objednávek, příjem, obrat a ověření proti PostgreSQL. |
+
+## 9. Protokol o zacyklení a práce s AI
+
+Pokus spustit dvě instance Docker obrazu SDK pro obnovu balíčků a nástroj migrací selhal chybou `no space left on device`. Zaplněný disk poté znemožnil start shellu v sandboxu. Místo opakování stejného pokusu byl odstraněn nově stažený obraz SDK. Sestavení a testy následně proběhly pomocí SDK rozbaleného do pracovního adresáře. PostgreSQL zůstal v kontejneru. Podrobný protokol je v technické dokumentaci.
+
+OpenAI Codex pomáhal s porovnáním kódu se zadáním, doplněním API, webu, migrace, testu PostgreSQL a vyplněním Word šablony. Ověření zahrnuje automatické testy a kontrolu obslužných scénářů. Přehled práce s AI je také součástí dokumentace.
