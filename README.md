@@ -274,6 +274,8 @@ Scénář proti PostgreSQL ověřuje rezervaci z obou skladů, odmítnutí přep
 | :--- | :--- | :--- |
 | 23. 10. 2026 | Základ zadání B | Výchozí datový model, API, migrace a základní testy. |
 | 18. 12. 2026 | Doplnění požadavků zadání B | Obsluha v českém webu, správa katalogu a zákazníků, dělená rezervace, editace objednávek, příjem, obrat a ověření proti PostgreSQL. |
+| 18. 12. 2026 | Z9 – Při výběru produktu v objednávce najít „Dřevěnou káču“ zadáním „káča“. | Pole **Produkt** průběžně filtruje podle části názvu nebo SKU i bez diakritiky. |
+| 18. 12. 2026 | Z10 – Nabídnout stejné vyhledávání při výběru zákazníka. | Pole **Zákazník** průběžně filtruje podle části jména nebo e-mailu i bez diakritiky. |
 
 ## 9. Protokol o zacyklení a práce s AI
 
