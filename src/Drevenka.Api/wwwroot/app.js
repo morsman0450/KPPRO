@@ -265,7 +265,8 @@ async function revenuePage(root) {
 function options(items, selected, label) {
   return items.map(item => `<option value="${item.id}" ${item.id === selected ? 'selected' : ''}>${escapeHtml(label(item))}</option>`).join('');
 }
-const productOptions = (items, selected) => options(items, selected, product => `${product.name} · ${product.sku}`);
+const productLabel = product => `${product.name} · ${product.sku}`;
+const productOptions = (items, selected) => options(items, selected, productLabel);
 const locationOptions = (items, selected) => options(items, selected, location => warehouseName(location.name));
 function field(label, control, full = false) {
   const id = `form-field-${++fieldSequence}`;
@@ -380,11 +381,97 @@ async function movementForm(type) {
   }, inventory ? 'Inventura byla uložena.' : 'Příjem byl zaevidován.');
 }
 
+function enableProductSearch(row, products, selectedId) {
+  const search = row.querySelector('[name="productSearch"]');
+  const field = search.parentElement;
+  const selectedProduct = row.querySelector('[name="productId"]');
+  const popup = document.createElement('div');
+  popup.className = 'product-search-popup';
+  popup.hidden = true;
+  popup.innerHTML = `<div id="${search.id}-results" role="listbox" aria-label="Nabídka produktů"></div>
+    <p class="product-search-empty" role="status" hidden>Žádný produkt neodpovídá hledání.</p>`;
+  field.classList.add('product-search');
+  field.append(popup);
+
+  const list = popup.querySelector('[role="listbox"]');
+  const empty = popup.querySelector('[role="status"]');
+  search.setAttribute('aria-controls', list.id);
+  let matches = [];
+  let activeIndex = -1;
+
+  function close() {
+    popup.hidden = true;
+    search.setAttribute('aria-expanded', 'false');
+    search.removeAttribute('aria-activedescendant');
+  }
+
+  function choose(product) {
+    search.value = productLabel(product);
+    selectedProduct.value = product.id;
+    search.setCustomValidity('');
+    close();
+  }
+
+  function showMatches() {
+    const terms = selectedProduct.value ? [] : normalize(search.value).trim().split(/\s+/).filter(Boolean);
+    matches = products.filter(product => terms.every(term => product.searchText.includes(term)));
+    activeIndex = -1;
+    search.removeAttribute('aria-activedescendant');
+    list.innerHTML = matches.map((product, index) => `<div id="${list.id}-${index}" role="option"
+      aria-selected="false" data-option-index="${index}">${titleCell(product.name, product.sku)}</div>`).join('');
+    empty.hidden = matches.length > 0;
+    popup.scrollTop = 0;
+    popup.hidden = false;
+    search.setAttribute('aria-expanded', 'true');
+  }
+
+  const initialProduct = products.find(product => product.id === selectedId);
+  if (initialProduct) choose(initialProduct);
+
+  search.addEventListener('focus', showMatches);
+  search.addEventListener('click', () => { if (popup.hidden) showMatches(); });
+  search.addEventListener('blur', close);
+  search.addEventListener('input', () => {
+    selectedProduct.value = '';
+    search.setCustomValidity(search.value.trim() ? 'Vyberte produkt ze seznamu.' : '');
+    showMatches();
+  });
+  search.addEventListener('keydown', event => {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (popup.hidden) showMatches();
+      if (matches.length === 0) return;
+      const direction = event.key === 'ArrowDown' ? 1 : -1;
+      list.children[activeIndex]?.setAttribute('aria-selected', 'false');
+      activeIndex = activeIndex === -1
+        ? (direction === 1 ? 0 : matches.length - 1)
+        : Math.max(0, Math.min(matches.length - 1, activeIndex + direction));
+      const active = list.children[activeIndex];
+      active.setAttribute('aria-selected', 'true');
+      search.setAttribute('aria-activedescendant', active.id);
+      active.scrollIntoView({ block: 'nearest' });
+    } else if (event.key === 'Enter' && !popup.hidden) {
+      event.preventDefault();
+      if (activeIndex >= 0) choose(matches[activeIndex]);
+      else if (matches.length === 1) choose(matches[0]);
+    } else if (event.key === 'Escape' && !popup.hidden) {
+      event.preventDefault();
+      close();
+    }
+  });
+  list.addEventListener('mousedown', event => event.preventDefault());
+  list.addEventListener('click', event => {
+    const option = event.target.closest('[data-option-index]');
+    if (option) choose(matches[Number(option.dataset.optionIndex)]);
+  });
+}
+
 async function orderForm(id) {
   const [customers, products, locations, order] = await Promise.all([
     api('customers'), api('products'), api('stock/warehouses'), id ? api(`orders/${id}`) : null
   ]);
   const activeLocations = locations.filter(location => location.isActive);
+  const searchableProducts = products.map(product => ({ ...product, searchText: normalize(productLabel(product)) }));
   const form = showForm(order ? `Upravit objednávku #${id}` : 'Nová objednávka', `
     ${field('Zákazník', select('customerId', '<option value="">Vyberte zákazníka</option>' + options(customers, order?.customerId, customer => customer.name), 'required'))}
     <div class="order-lines"></div><button type="button" class="button" id="add-order-line">${icon('plus')} Přidat položku</button>
@@ -401,11 +488,14 @@ async function orderForm(id) {
   const addLine = (item = {}, focus = false) => {
     const row = document.createElement('div');
     row.className = 'order-line';
-    row.innerHTML = `${field('Produkt', select('productId', '<option value="">Vyberte produkt</option>' + productOptions(products, item.productId), 'required'))}
+    row.innerHTML = `${field('Produkt', input('productSearch', '',
+      'type="search" role="combobox" aria-autocomplete="list" aria-expanded="false" autocomplete="off" placeholder="Název nebo SKU" required'))}
+      <input type="hidden" name="productId">
       ${field('Kusů', input('quantity', item.quantity ?? 1, 'type="number" min="1" max="2147483647" required'))}
       ${field('Přednost skladu', select('warehouseId', '<option value="">Automaticky</option>' + locationOptions(activeLocations, item.warehouseId)))}
       <button type="button" class="icon-button" aria-label="Odebrat položku">${icon('x')}</button>`;
     container.append(row);
+    enableProductSearch(row, searchableProducts, item.productId);
     row.querySelector('button').addEventListener('click', () => {
       if (container.children.length === 1) return;
       row.remove();
@@ -413,7 +503,7 @@ async function orderForm(id) {
       container.querySelectorAll('button').forEach(button => { button.disabled = container.children.length === 1; });
     });
     container.querySelectorAll('button').forEach(button => { button.disabled = container.children.length === 1; });
-    if (focus) row.querySelector('select').focus();
+    if (focus) row.querySelector('[name="productSearch"]').focus();
   };
   if (order) order.items.forEach(item => addLine(item));
   else addLine();

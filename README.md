@@ -247,7 +247,7 @@ Compose spustí PostgreSQL a po kontrole dostupnosti databáze spustí API. Apli
 
 1. V **Přehledu** uvidíte například vláčkodráhu a hasičské auto pod minimem.
 2. V **Zásobách a produktech** vyhledejte červenou káču. Porovnejte fyzické, rezervované a dostupné kusy v obou skladech. Zkuste upravit cenu nebo kategorii.
-3. V **Objednávkách** vyberte ukázkového zákazníka a rezervujte více kusů červené káči, než se nachází v hlavním skladu, avšak méně než součet obou skladů. V detailu se zobrazí dva řádky se sklady. Zkuste také množství nad součtem volných zásob.
+3. V **Objednávkách** vyberte ukázkového zákazníka. Do pole **Produkt** napište `káča` nebo `kaca` a vyberte červenou variantu. Hledání pracuje s částí názvu, SKU a více slovy. Rezervujte více kusů, než se nachází v hlavním skladu, avšak méně než součet obou skladů. V detailu se zobrazí dva řádky se sklady. Zkuste také množství nad součtem volných zásob.
 4. Změňte ceníkovou cenu produktu a otevřete původní objednávku. Cena položky zůstane fixovaná. Po expedici se sníží fyzický stav a v **Skladových pohybech** přibude výdej z každého použitého skladu.
 5. Ve **Skladových pohybech** zapište příjem, přesun a inventurní rozdíl. Vyzkoušejte filtr podle skladu a produktu.
 6. V **Měsíčním obratu** vyberte měsíc expedice a porovnejte souhrn a částky po kategoriích.
